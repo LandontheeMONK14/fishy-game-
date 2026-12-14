@@ -6,6 +6,15 @@ animated water, rod-focused casting, fish runs and a legendary northern catch.
 Explore six connected regions in an expanded naturalistic-stylized wilderness.
 This is a browser fishing game, not a photorealistic or AAA-scale world.
 
+The fish have species-shaped bodies, fitted scale and skin patterns, ribbed fins,
+and smoothly bending tails. The angler has rounded clothing, tackle pockets and a
+backpack, with walking legs and hands that follow the rod through casts. Curved
+planked hulls, a slatted deck, landing net and tackle details give the boat a more
+hand-built finish. The fishing panel leaves the boat visible on desktop and sits
+above the action on portrait touch screens; catch decisions clear the fishing HUD
+and show the fish above the portrait catch card without moving the camera.
+These are presentation changes, not changes to catch odds, progression or saves.
+
 ## Play locally
 
 Install **Node.js 22.12+** (Node 22 LTS recommended), then:
@@ -121,7 +130,8 @@ golden feeding ground and restrained encounter framing distinguish the encounter
 The three phases move from long runs to direction-changing leaps to quick bursts;
 each transition starts with recovery. Losing never spends the unlock or costs
 coins, and base tackle can win with attentive line control. Landing reveals the
-fish beside the boat while the catch card records its size and personal best.
+fish beside the boat, or in a clear catch view on compact screens, while the
+catch card records its size and personal best.
 
 ## Saves and safety
 
@@ -149,11 +159,12 @@ Browser storage is local to the origin/browser, not cloud-synced.
 
 - `src/simulation.ts`: deterministic fishing, boat/cast legality and transactions.
 - `src/persistence.ts`: bounded save validation and storage boundary.
-- `src/scene.ts`: Three.js scene, procedural models, water and effects.
+- `src/scene.ts`: Three.js scene, boat/environment construction, water and effects.
+- `src/models.ts`: shared modeling helpers, species skins and articulated fish/angler models.
 - `src/input.ts`, `src/audio.ts`: cancellable input and optional synthesized sound.
 - `src/ui.ts`, `src/style.css`: accessible HTML interface and responsive layout.
 - `src/main.ts`: lifecycle, pause reasons, rendering and persistence integration.
-- `tests/`: deterministic simulation and persistence regression coverage.
+- `tests/`: simulation, persistence, input, audio and procedural-model regression coverage.
 
 All art is original procedural work; see [ASSET-CREDITS.txt](ASSET-CREDITS.txt).
 The original [Apache-2.0 license](LICENSE) is preserved.
@@ -168,7 +179,10 @@ water highlights and wakes build an AAA-inspired art direction, not AAA asset
 fidelity. Water uses stylized reflection cues, not physically traced reflections. Boat
 navigation uses collision-safe direct steering rather than automatic pathfinding.
 Regional scenery uses shared instanced vegetation and rocks, distance-culling and
-quality-scaled detail. Walking is limited to the dock and boat deck; there is no
+quality-scaled detail. Fish markings are generated into local textures rather than
+separate spot meshes. Fight and catch models share geometry/materials but have
+independent skeletons; reduced motion still disables cosmetic swimming and walking.
+Walking is limited to the dock and boat deck; there is no
 land-exploration RPG, multiplayer, backend, or licensed realism assets. The species
 roster remains four ordinary fish and the unlockable King. Audio is synthesized
 ambient water/wind and fishing feedback.

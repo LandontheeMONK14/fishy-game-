@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import type { Lure, Point, Quality, Save, Snapshot, SpeciesId } from './contracts';
+import { animateFish, beam, box, makeAngler, makeFish, mesh, poseAngler, roundedBox, surface } from './models';
 import { HOTSPOTS, RODS, WORLD, bossUnlocked, hotspotAt, isWater } from './simulation';
 
 const TAU = Math.PI * 2;
@@ -37,38 +39,6 @@ function woodTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-function surface(color: THREE.ColorRepresentation, roughness = 0.85): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
-}
-
-function mesh(
-  geometry: THREE.BufferGeometry,
-  material: THREE.Material,
-  parent: THREE.Object3D,
-  x = 0, y = 0, z = 0,
-): THREE.Mesh {
-  const result = new THREE.Mesh(geometry, material);
-  result.position.set(x, y, z);
-  result.castShadow = true;
-  result.receiveShadow = true;
-  parent.add(result);
-  return result;
-}
-
-function box(
-  parent: THREE.Object3D, material: THREE.Material,
-  x: number, y: number, z: number, w: number, h: number, d: number,
-): THREE.Mesh {
-  return mesh(new THREE.BoxGeometry(w, h, d), material, parent, x, y, z);
-}
-
-function beam(parent: THREE.Object3D, material: THREE.Material, a: THREE.Vector3, b: THREE.Vector3, radius: number): THREE.Mesh {
-  const part = mesh(new THREE.CylinderGeometry(radius, radius * 1.08, a.distanceTo(b), 7), material, parent);
-  part.position.copy(a).add(b).multiplyScalar(0.5);
-  part.quaternion.setFromUnitVectors(UP, b.clone().sub(a).normalize());
-  return part;
-}
-
 interface Ring {
   mesh: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>;
   age: number;
@@ -89,11 +59,12 @@ export class LakeScene {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(48, 1, 0.15, 1200);
   private readonly boat = new THREE.Group();
-  private readonly avatar = new THREE.Group();
+  private readonly avatar = makeAngler();
   private readonly rod = new THREE.Group();
   private readonly float = new THREE.Group();
   private readonly fighter = new THREE.Group();
   private readonly trophy = new THREE.Group();
+  private readonly trophyLight = new THREE.PointLight('#fff1d2', 45, 9, 2);
   private readonly aim = new THREE.Group();
   private readonly oars: THREE.Group[] = [];
   private readonly schools: THREE.Group[] = [];
@@ -104,7 +75,8 @@ export class LakeScene {
   private readonly royalWake = new THREE.Group();
   private readonly fishShadow = new THREE.Group();
   private readonly fishes = new Map<SpeciesId, THREE.Group>();
-  private readonly trophies = new Map<SpeciesId, THREE.Group>();
+  private readonly trophies = new Map<SpeciesId, THREE.Object3D>();
+  private readonly fishFraming = new Map<SpeciesId, { length: number; center: number }>();
   private readonly rings: Ring[] = [];
   private readonly droplets: Droplet[] = [];
   private readonly dummy = new THREE.Object3D();
@@ -116,6 +88,10 @@ export class LakeScene {
   private readonly lookGoal = new THREE.Vector3();
   private readonly look = new THREE.Vector3(0, 0, 16);
   private readonly anchor = new THREE.Vector3();
+  private readonly previousPlayer = new THREE.Vector2();
+  private previousMode: Snapshot['mode'] | null = null;
+  private stride = 0;
+  private walkBlend = 0;
   private readonly rodTip = new THREE.Vector3();
   private readonly p = new THREE.Vector3();
   private readonly q = new THREE.Vector3();
@@ -163,12 +139,12 @@ export class LakeScene {
     container.appendChild(this.canvas);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.13;
+    this.renderer.toneMappingExposure = 1.03;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.scene.fog = new THREE.FogExp2('#b2c1ad', 0.0035);
-    this.scene.add(new THREE.HemisphereLight('#c2d6cf', '#6c6c43', 2.15));
-    this.sun = new THREE.DirectionalLight('#ffdb9f', 3.3);
+    this.scene.add(new THREE.HemisphereLight('#c2d6cf', '#6c6c43', 1.85));
+    this.sun = new THREE.DirectionalLight('#ffdb9f', 3.0);
     this.sun.position.set(-65, 95, -110);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -186,18 +162,20 @@ export class LakeScene {
     this.makeLandscape();
     this.makeDock();
     this.makeBoat();
-    this.makeAvatar();
     this.makeFishingGear();
     for (const species of SPECIES) {
-      const fish = this.makeFish(species);
+      const fish = makeFish(species);
+      const bounds = new THREE.Box3().setFromObject(fish);
+      this.fishFraming.set(species, { length: bounds.max.z - bounds.min.z, center: (bounds.max.z + bounds.min.z) / 2 });
       fish.visible = false;
       this.fishes.set(species, fish);
       this.fighter.add(fish);
-      const trophy = fish.clone();
+      const trophy = cloneSkeleton(fish);
       this.trophies.set(species, trophy);
       this.trophy.add(trophy);
     }
-    this.scene.add(this.boat, this.avatar, this.float, this.fighter, this.trophy, this.aim);
+    this.trophyLight.visible = false;
+    this.scene.add(this.boat, this.avatar, this.float, this.fighter, this.trophy, this.trophyLight, this.aim);
     this.makeSchools();
     this.makeFeedingGrounds();
     const ringGeometry = new THREE.RingGeometry(0.88, 1, 48);
@@ -783,25 +761,6 @@ export class LakeScene {
     return sprite;
   }
 
-  private makeAvatar(): void {
-    const jacket = surface('#bd8a4f');
-    const trousers = surface('#3e615d');
-    const boots = surface('#403e31');
-    const skin = surface('#d9af87');
-    const hat = surface('#d2bd87');
-    for (const side of [-1, 1]) {
-      box(this.avatar, trousers, side * 0.13, 0.34, 0, 0.2, 0.58, 0.22);
-      box(this.avatar, boots, side * 0.13, 0.075, -0.055, 0.22, 0.15, 0.34);
-      beam(this.avatar, jacket, new THREE.Vector3(side * 0.27, 1.12, 0), new THREE.Vector3(side * 0.29, 0.87, -0.23), 0.09);
-      mesh(new THREE.SphereGeometry(0.09, 8, 6), skin, this.avatar, side * 0.29, 0.87, -0.27);
-    }
-    box(this.avatar, jacket, 0, 0.91, 0, 0.49, 0.59, 0.29);
-    mesh(new THREE.SphereGeometry(0.21, 12, 9), skin, this.avatar, 0, 1.4, -0.015);
-    mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.055, 16), hat, this.avatar, 0, 1.57, -0.015);
-    mesh(new THREE.CylinderGeometry(0.21, 0.24, 0.18, 12), hat, this.avatar, 0, 1.66, 0);
-    box(this.avatar, surface('#776341'), 0, 0.88, 0.23, 0.35, 0.40, 0.18);
-  }
-
   private makeRegionalScenery(): void {
     const bark = surface('#66543e');
     const granite = surface('#789b9e');
@@ -882,22 +841,32 @@ export class LakeScene {
 
   private makeBoat(): void {
     const wood = new THREE.MeshStandardMaterial({ color: '#b99866', map: this.grain, roughness: 0.73 });
+    const paleWood = wood.clone();
+    paleWood.color.set('#d0b181');
     const trim = surface('#d4b47c', 0.7);
     const darkWood = surface('#68533c');
     const metal = new THREE.MeshStandardMaterial({ color: '#535e59', metalness: 0.65, roughness: 0.4 });
-    const sections = [
+    const stations = [
       [-2.75, 0.05], [-2.3, 0.64], [-1.6, 1.03], [-0.5, 1.18], [0.7, 1.16], [1.65, 0.96], [2.0, 0.86],
     ];
+    const sections = new THREE.CatmullRomCurve3(stations.map(([z, width]) => new THREE.Vector3(width, 0, z))).getPoints(36);
+    this.hullPaint.side = wood.side = THREE.DoubleSide;
+    this.hullPaint.vertexColors = true;
     for (const side of [-1, 1]) {
       for (let plank = 0; plank < 5; plank++) {
-        const points: number[] = [], indices: number[] = [];
+        const points: number[] = [], indices: number[] = [], uvs: number[] = [], colors: number[] = [];
+        const seam: THREE.Vector3[] = [];
         for (let i = 0; i < sections.length; i++) {
-          const [z, width] = sections[i];
+          const { z, x: width } = sections[i];
           for (let edge = 0; edge < 2; edge++) {
             const t = (plank + edge) / 5;
             const x = side * width * (0.20 + Math.sin(t * Math.PI / 2) * 0.8);
             const y = -0.40 + t * 1.13 + (Math.abs(z) / 2.75) ** 2 * 0.3;
             points.push(x, y, z);
+            uvs.push(t, (z + 2.75) / 4.75 * 2);
+            const shade = plank % 2 ? 0.91 : 1;
+            colors.push(shade, shade, shade);
+            if (edge === 0) seam.push(new THREE.Vector3(x + side * 0.005, y, z));
           }
           if (i < sections.length - 1) {
             const a = i * 2;
@@ -906,16 +875,17 @@ export class LakeScene {
         }
         const geometry = new THREE.BufferGeometry();
         geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+        geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
         geometry.setIndex(indices);
         geometry.computeVertexNormals();
-        this.hullPaint.side = THREE.DoubleSide;
-        wood.side = THREE.DoubleSide;
         mesh(geometry, plank === 4 ? wood : this.hullPaint, this.boat);
+        if (plank > 1) mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(seam), 36, 0.009, 4), darkWood, this.boat);
       }
-      const railPoints = sections.map(([z, width]) => new THREE.Vector3(side * width, 0.76 + (Math.abs(z) / 2.75) ** 2 * 0.3, z));
-      mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPoints), 36, 0.07, 6, false), trim, this.boat);
+      const railPoints = sections.map(({ z, x: width }) => new THREE.Vector3(side * width, 0.76 + (Math.abs(z) / 2.75) ** 2 * 0.3, z));
+      mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPoints), 48, 0.065, 8, false), trim, this.boat);
       for (let i = 1; i < 6; i++) {
-        const [z, width] = sections[i];
+        const [z, width] = stations[i];
         const rib = new THREE.CatmullRomCurve3([
           new THREE.Vector3(side * width * 0.16, -0.26, z),
           new THREE.Vector3(side * width * 0.68, 0.10, z),
@@ -926,12 +896,20 @@ export class LakeScene {
     }
     for (let i = 0; i < 7; i++) {
       box(this.boat, wood, (i - 3) * 0.20, -0.13, -0.2, 0.185, 0.09, 3.8);
+      roundedBox(this.boat, i % 3 === 0 ? paleWood : wood, (i - 3) * 0.185, 0.4, 0, 0.176, 0.10, 2.6);
     }
-    box(this.boat, wood, 0, 0.4, 0, 1.3, 0.1, 2.6);
-    box(this.boat, wood, 0, 0.35, 2, 1.75, 0.8, 0.10);
+    const transom = new THREE.Shape();
+    transom.moveTo(-0.86, 0.89);
+    transom.lineTo(0.86, 0.89);
+    transom.quadraticCurveTo(0.85, 0.08, 0.17, -0.24);
+    transom.lineTo(-0.17, -0.24);
+    transom.quadraticCurveTo(-0.85, 0.08, -0.86, 0.89);
+    mesh(new THREE.ExtrudeGeometry(transom, { depth: 0.10, bevelEnabled: false, curveSegments: 12 }), wood, this.boat, 0, 0, 1.96);
+    beam(this.boat, trim, new THREE.Vector3(-0.86, 0.92, 2.01), new THREE.Vector3(0.86, 0.92, 2.01), 0.065);
+    beam(this.boat, darkWood, new THREE.Vector3(0, -0.1, -2.72), new THREE.Vector3(0, 1.04, -2.75), 0.045);
     for (const z of [-1.6, 1.6]) {
       const width = z < 0 ? 1.83 : 1.92;
-      box(this.boat, trim, 0, 0.49, z, width, 0.12, 0.46);
+      for (let i = -1; i <= 1; i++) roundedBox(this.boat, paleWood, 0, 0.49, z + i * 0.15, width, 0.12, 0.14);
       for (const x of [-width * 0.4, width * 0.4]) {
         box(this.boat, darkWood, x, 0.24, z, 0.1, 0.45, 0.28);
         for (const offset of [-0.12, 0.12]) {
@@ -940,17 +918,23 @@ export class LakeScene {
       }
     }
     box(this.boat, darkWood, 0, 0.12, 2.13, 0.08, 0.55, 0.7);
-    const crate = box(this.boat, surface('#4f655b'), -0.4, 0.38, 1.65, 0.60, 0.44, 0.55);
-    box(crate, trim, 0, 0.24, 0, 0.63, 0.05, 0.58);
-    box(crate, metal, 0, 0.06, -0.29, 0.11, 0.1, 0.04);
-    mesh(new THREE.CylinderGeometry(0.22, 0.19, 0.38, 12, 1, true), metal, this.boat, 0.52, 0.5, 1.65);
+    const crate = roundedBox(this.boat, surface('#4f655b'), -0.44, 0.77, 1.56, 0.58, 0.43, 0.48);
+    roundedBox(crate, trim, 0, 0.23, 0, 0.61, 0.06, 0.51);
+    roundedBox(crate, metal, 0, 0.04, -0.25, 0.10, 0.11, 0.035);
+    mesh(new THREE.TorusGeometry(0.09, 0.018, 6, 16, Math.PI), metal, crate, 0, 0.28, 0).scale.x = 1.4;
+    const bucketMetal = metal.clone();
+    bucketMetal.side = THREE.DoubleSide;
+    mesh(new THREE.CylinderGeometry(0.21, 0.17, 0.37, 20, 1, true), bucketMetal, this.boat, 0.53, 0.75, 1.62);
+    mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.025, 20), darkWood, this.boat, 0.53, 0.58, 1.62);
+    mesh(new THREE.TorusGeometry(0.21, 0.018, 6, 24), metal, this.boat, 0.53, 0.94, 1.62).rotation.x = Math.PI / 2;
+    mesh(new THREE.TorusGeometry(0.21, 0.012, 5, 20, Math.PI), metal, this.boat, 0.53, 0.94, 1.62);
     for (const side of [-1, 1]) {
       const oar = new THREE.Group();
       oar.position.set(side * 1.14, 0.68, 0.2);
       oar.rotation.y = side * 0.25;
       oar.rotation.z = side * -0.1;
       beam(oar, wood, new THREE.Vector3(-side * 0.3, 0, 0), new THREE.Vector3(side * 2.2, 0, 0), 0.045);
-      const blade = box(oar, trim, side * 2.38, 0, 0, 0.8, 0.085, 0.24);
+      const blade = roundedBox(oar, trim, side * 2.38, 0, 0, 0.8, 0.085, 0.24);
       blade.rotation.y = side * 0.1;
       mesh(new THREE.TorusGeometry(0.11, 0.025, 5, 12), metal, this.boat, side * 1.14, 0.76, 0.2).rotation.y = Math.PI / 2;
       this.boat.add(oar);
@@ -961,15 +945,36 @@ export class LakeScene {
       const coil = mesh(new THREE.TorusGeometry(0.25 - i * 0.04, 0.022, 4, 24), rope, this.boat, 0, 0.59 + i * 0.015, -1.45);
       coil.rotation.x = Math.PI / 2;
     }
-    const cushion = box(this.boat, surface('#865c43'), 0, 0.60, -1.6, 0.74, 0.13, 0.42);
+    const cushion = roundedBox(this.boat, surface('#865c43'), 0, 0.60, -1.6, 0.74, 0.13, 0.42);
     cushion.rotation.z = 0.02;
+    const net = new THREE.Group();
+    net.position.set(-0.82, 0.60, 0.45);
+    net.rotation.y = -0.15;
+    this.boat.add(net);
+    const hoop = mesh(new THREE.TorusGeometry(1, 0.045, 6, 32), trim, net);
+    hoop.rotation.x = Math.PI / 2;
+    hoop.scale.set(0.24, 0.36, 0.5);
+    beam(net, wood, new THREE.Vector3(0, 0, 0.34), new THREE.Vector3(0, 0, 1.12), 0.025);
+    const knots: number[] = [];
+    for (let i = -4; i <= 4; i++) {
+      const t = i / 5, reach = Math.sqrt(1 - t * t);
+      knots.push(t * 0.24, -0.025, -reach * 0.36, t * 0.24, -0.025, reach * 0.36);
+      knots.push(-reach * 0.24, -0.027, t * 0.36, reach * 0.24, -0.027, t * 0.36);
+    }
+    const netting = new THREE.BufferGeometry();
+    netting.setAttribute('position', new THREE.Float32BufferAttribute(knots, 3));
+    net.add(new THREE.LineSegments(netting, new THREE.LineBasicMaterial({ color: '#647a68', transparent: true, opacity: 0.75 })));
+    for (const z of [-2.25, 1.91]) {
+      for (const x of [-0.085, 0.085]) mesh(new THREE.CylinderGeometry(0.027, 0.035, 0.08, 8), metal, this.boat, x, 0.96, z);
+      roundedBox(this.boat, metal, 0, 1.015, z, 0.30, 0.045, 0.075);
+    }
   }
 
   private makeFishingGear(): void {
     const carbon = surface('#343c33', 0.45);
     const cork = surface('#c0a575');
     const metal = new THREE.MeshStandardMaterial({ color: '#adb8a0', roughness: 0.3, metalness: 0.7 });
-    this.rod.position.set(0.28, 0.9, -0.2);
+    this.rod.position.set(0.28, 0.94, -0.42);
     this.avatar.add(this.rod);
     beam(this.rod, cork, new THREE.Vector3(0, 0, 0.45), new THREE.Vector3(0, 0.5, -0.1), 0.06);
     this.rodGeometry.setAttribute('position', new THREE.BufferAttribute(this.rodPositions, 3).setUsage(THREE.DynamicDrawUsage));
@@ -1015,8 +1020,9 @@ export class LakeScene {
       this.lureModels.set(id, model);
       this.float.add(model);
       const held = model.clone();
-      held.position.set(0.3, 0.72, -0.45);
-      held.scale.setScalar(1.6);
+      held.position.set(-0.13, 1.10, -0.25);
+      held.scale.setScalar(0.45);
+      held.rotation.x = id === 'spinner' ? 0 : Math.PI / 2;
       this.avatar.add(held);
       this.heldLures.set(id, held);
     }
@@ -1028,177 +1034,6 @@ export class LakeScene {
       tick.rotation.y = i * Math.PI / 2;
       tick.castShadow = false;
     }
-  }
-
-  private makeFish(species: SpeciesId): THREE.Group {
-    const group = new THREE.Group();
-    const config = {
-      perch: { color: '#a3a04e', belly: '#dec58b', fin: '#bc7040', length: 1.55, width: 0.31, height: 0.45 },
-      trout: { color: '#7aa39a', belly: '#d2d7b8', fin: '#839a86', length: 1.85, width: 0.28, height: 0.34 },
-      bass: { color: '#668652', belly: '#c9c58b', fin: '#687e42', length: 1.8, width: 0.36, height: 0.48 },
-      pike: { color: '#879865', belly: '#c5cba0', fin: '#8f9660', length: 2.65, width: 0.24, height: 0.32 },
-      king: { color: '#e6b643', belly: '#fff0ba', fin: '#c98527', length: 2.85, width: 0.46, height: 0.66 },
-    }[species];
-    const skin = surface(config.color, 0.4);
-    skin.metalness = species === 'king' ? 0.66 : 0.24;
-    const belly = surface(config.belly, 0.48);
-    const fins = surface(config.fin, 0.7);
-    fins.side = THREE.DoubleSide;
-    const bodyGeometry = new THREE.SphereGeometry(1, 20, 12);
-    const positions: number[] = [], indices: number[] = [], colors: number[] = [];
-    const baseColor = new THREE.Color(config.color);
-    const bellyColor = new THREE.Color(config.belly);
-    const tint = new THREE.Color();
-    const profile = [0.15, 0.56, 0.85, 0.99, 1, 0.94, 0.78, 0.55, 0.30, 0.14, 0.11];
-    for (let ring = 0; ring < profile.length; ring++) {
-      const z = (ring / (profile.length - 1) - 0.5) * config.length;
-      for (let side = 0; side <= 24; side++) {
-        const a = side / 24 * TAU;
-        positions.push(Math.cos(a) * config.width * profile[ring],
-          Math.sin(a) * config.height * profile[ring] + Math.sin(ring / 10 * Math.PI) * 0.025, z);
-        tint.copy(baseColor).lerp(bellyColor, Math.max(0, -Math.sin(a)) * 0.85);
-        tint.multiplyScalar(0.72 + (Math.sin(a) + 1) * 0.17);
-        colors.push(tint.r, tint.g, tint.b);
-        if (ring < profile.length - 1 && side < 24) {
-          const v = ring * 25 + side;
-          indices.push(v, v + 1, v + 25, v + 1, v + 26, v + 25);
-        }
-      }
-    }
-    const spindle = new THREE.BufferGeometry();
-    spindle.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    spindle.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    spindle.setIndex(indices);
-    spindle.computeVertexNormals();
-    const bodySkin = skin.clone();
-    bodySkin.color.set('#ffffff');
-    bodySkin.vertexColors = true;
-    mesh(spindle, bodySkin, group);
-    const lower = mesh(bodyGeometry, belly, group, 0, -config.height * 0.45, 0);
-    lower.scale.set(config.width * 0.88, config.height * 0.5, config.length * 0.40);
-    const nose = mesh(bodyGeometry, skin, group, 0, -0.01, -config.length * 0.41);
-    nose.scale.set(config.width * (species === 'bass' ? 0.8 : 0.58), config.height * 0.56, species === 'pike' ? 0.36 : 0.22);
-    const fin = (vertices: number[], material: THREE.Material, parent: THREE.Object3D = group) => {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-      geometry.computeVertexNormals();
-      return mesh(geometry, material, parent);
-    };
-    const tailZ = config.length * 0.49;
-    const tail = new THREE.Group();
-    tail.name = 'tail';
-    tail.position.z = tailZ - 0.14;
-    group.add(tail);
-    const royal = species === 'king';
-    const edgeMaterial = new THREE.LineBasicMaterial({ color: royal ? '#ffe4a0' : config.belly, transparent: true, opacity: 0.65 });
-    const membrane = (parent: THREE.Object3D, root: THREE.Vector3, outer: THREE.Vector3[], material: THREE.Material) => {
-      const vertices: number[] = [], ribs: number[] = [];
-      for (let i = 0; i < outer.length - 1; i++) {
-        vertices.push(root.x, root.y, root.z, outer[i].x, outer[i].y, outer[i].z, outer[i + 1].x, outer[i + 1].y, outer[i + 1].z);
-      }
-      fin(vertices, material, parent);
-      outer.forEach((point, i) => {
-        ribs.push(root.x, root.y, root.z, point.x, point.y, point.z);
-        if (i) ribs.push(outer[i - 1].x, outer[i - 1].y, outer[i - 1].z, point.x, point.y, point.z);
-      });
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(ribs, 3));
-      parent.add(new THREE.LineSegments(geometry, edgeMaterial));
-    };
-    const tailEdge: THREE.Vector3[] = [];
-    for (let i = 0; i <= 16; i++) {
-      const t = i / 16;
-      const spread = (t - 0.5) * (royal ? 2.35 : species === 'pike' ? 1.0 : 1.18);
-      const fork = Math.pow(Math.abs(t - 0.5) * 2, 1.2);
-      tailEdge.push(new THREE.Vector3(Math.sin(t * Math.PI * 3) * (royal ? 0.13 : 0.025), spread,
-        (royal ? 0.96 : 0.45) + fork * (royal ? 1.10 : 0.38) + Math.sin(t * Math.PI * 8) * (royal ? 0.10 : 0.025)));
-    }
-    membrane(tail, new THREE.Vector3(0, 0, 0), tailEdge, fins);
-    const dorsalZ = species === 'pike' ? 0.6 : 0;
-    fin([0, config.height * 0.8, dorsalZ - 0.4, 0, config.height + (species === 'perch' ? 0.43 : 0.26), dorsalZ + 0.04,
-      0, config.height * 0.73, dorsalZ + 0.50], fins);
-    for (const side of [-1, 1]) {
-      fin([side * config.width * 0.7, -0.08, -0.23, side * (config.width + 0.30), -0.30, 0.20,
-        side * config.width * 0.5, -0.14, 0.33], fins);
-      const eyeZ = -config.length * 0.36;
-      mesh(new THREE.SphereGeometry(0.070, 10, 7), surface('#d9c17a', 0.3), group, side * config.width * 0.65, config.height * 0.20, eyeZ);
-      mesh(new THREE.SphereGeometry(0.038, 8, 6), surface('#172a26', 0.2), group, side * config.width * 0.78, config.height * 0.20, eyeZ - 0.02);
-      const gill = mesh(new THREE.TorusGeometry(config.height * 0.5, 0.014, 4, 16, Math.PI), surface('#526c54'), group,
-        side * config.width * 0.92, 0, -config.length * 0.20);
-      gill.rotation.y = Math.PI / 2;
-      if (species === 'perch' || species === 'bass' || species === 'king') {
-        for (let i = 0; i < (species === 'bass' ? 1 : 6); i++) {
-          const stripe = mesh(new THREE.SphereGeometry(1, 8, 6), surface(species === 'king' ? '#d8ba64' : '#4f6641'), group,
-            side * config.width * 0.96, 0.04, species === 'bass' ? 0 : -0.43 + i * 0.19);
-          stripe.scale.set(0.016, species === 'bass' ? 0.055 : 0.27, species === 'bass' ? 0.58 : 0.043);
-        }
-      } else {
-        for (let i = 0; i < 23; i++) {
-          const z = (i % 8 - 3.5) * config.length * 0.085;
-          const y = (Math.floor(i / 8) - 1) * config.height * 0.40;
-          const dot = mesh(new THREE.SphereGeometry(species === 'trout' ? 0.027 : 0.035, 5, 4), surface(species === 'trout' ? '#4e6d62' : '#c4c58f'), group,
-            side * config.width * Math.sqrt(Math.max(0.1, 1 - (z / config.length * 2) ** 2)) * 0.97, y, z);
-          dot.scale.x = 0.45;
-        }
-        if (species === 'trout') {
-          const pink = mesh(new THREE.SphereGeometry(1, 12, 6), surface('#ac8780'), group, side * config.width * 0.96, -0.02, 0);
-          pink.scale.set(0.012, 0.05, 0.55);
-        }
-      }
-    }
-    if (royal) {
-      const gold = new THREE.MeshStandardMaterial({ color: '#ffe09a', metalness: 0.82, roughness: 0.26, emissive: '#b86b0a', emissiveIntensity: 0.10 });
-      const jewel = new THREE.MeshStandardMaterial({ color: '#47bfb2', metalness: 0.45, roughness: 0.22, emissive: '#17463b', emissiveIntensity: 0.25 });
-      const crown = new THREE.Group();
-      crown.position.set(0, config.height * 0.73, -0.62);
-      crown.rotation.x = -0.10;
-      group.add(crown);
-      const band = mesh(new THREE.TorusGeometry(0.29, 0.055, 7, 24), gold, crown);
-      band.rotation.x = Math.PI / 2;
-      for (let i = 0; i < 5; i++) {
-        const a = i / 5 * TAU;
-        const h = i === 0 ? 0.53 : 0.40;
-        const x = Math.sin(a) * 0.28, z = Math.cos(a) * 0.28;
-        const point = mesh(new THREE.ConeGeometry(0.11, h, 4), gold, crown, x, h * 0.45, z);
-        point.rotation.z = -Math.sin(a) * 0.18;
-        mesh(new THREE.IcosahedronGeometry(0.065, 0), jewel, crown, x * 1.1, h * 0.94, z * 1.1);
-      }
-      for (const side of [-1, 1]) {
-        const wing = new THREE.Group();
-        wing.name = side === -1 ? 'finLeft' : 'finRight';
-        group.add(wing);
-        const edge: THREE.Vector3[] = [];
-        for (let i = 0; i <= 12; i++) {
-          const t = i / 12;
-          edge.push(new THREE.Vector3(side * (config.width + Math.sin(t * Math.PI) * 0.68),
-            -0.22 - Math.sin(t * Math.PI) * 0.48, -0.2 + t * 2.75 + Math.sin(t * Math.PI * 6) * 0.08));
-        }
-        membrane(wing, new THREE.Vector3(side * config.width * 0.7, -0.12, -0.38), edge, fins);
-      }
-      const dorsalEdge: THREE.Vector3[] = [];
-      for (let i = 0; i <= 14; i++) {
-        const t = i / 14;
-        dorsalEdge.push(new THREE.Vector3(0, config.height * 0.7 + Math.sin(t * Math.PI) * 0.65 + (i % 2 ? 0.08 : 0.23), -0.35 + t * 1.85));
-      }
-      membrane(group, new THREE.Vector3(0, 0.35, 0.5), dorsalEdge, fins);
-      const scaleGeometry = new THREE.SphereGeometry(1, 6, 4);
-      const scales = new THREE.InstancedMesh(scaleGeometry, gold, 96);
-      const stamp = new THREE.Object3D();
-      for (let i = 0; i < 96; i++) {
-        const side = i < 48 ? -1 : 1;
-        const col = i % 12, row = Math.floor(i % 48 / 12);
-        const z = -0.78 + col * 0.14 + row % 2 * 0.065;
-        const y = -0.26 + row * 0.16;
-        const fullness = Math.sqrt(Math.max(0.1, 1 - (z / 1.4) ** 2 - (y / 0.72) ** 2));
-        stamp.position.set(side * config.width * fullness, y, z);
-        stamp.scale.set(0.023, 0.065, 0.085);
-        stamp.rotation.x = -0.28;
-        stamp.updateMatrix();
-        scales.setMatrixAt(i, stamp.matrix);
-      }
-      group.add(scales);
-    }
-    return group;
   }
 
   private makeSchools(): void {
@@ -1380,6 +1215,14 @@ export class LakeScene {
       );
       this.avatar.rotation.y = -snapshot.boat.yaw;
     }
+    if (step > 0) {
+      const distance = this.previousMode === snapshot.mode && (onDock || snapshot.mode === 'deck')
+        ? Math.hypot(snapshot.player.x - this.previousPlayer.x, snapshot.player.z - this.previousPlayer.y) : 0;
+      this.walkBlend = THREE.MathUtils.lerp(this.walkBlend, Math.min(1, distance / (step * 2.5)), 1 - Math.exp(-step * 12));
+      this.stride += Math.min(distance, 0.2) * 7;
+    }
+    this.previousPlayer.set(snapshot.player.x, snapshot.player.z);
+    this.previousMode = snapshot.mode;
     const rodIndex = Math.max(0, RODS.findIndex(rod => rod.id === save.tackle.rod));
     this.rod.scale.setScalar([0.92, 1.07, 1.20][rodIndex] ?? 1);
     (this.rodShaft.material as THREE.MeshStandardMaterial).color.set(['#76543b', '#3c968a', '#d6b66c'][rodIndex] ?? '#76543b');
@@ -1410,7 +1253,8 @@ export class LakeScene {
     const tension = snapshot.phase === 'fight' ? snapshot.tension : 0;
     const cast = snapshot.phase === 'charge' ? snapshot.charge : snapshot.phase === 'cast' ? 0.25 : 0;
     this.rod.rotation.y = snapshot.mode === 'fish' ? THREE.MathUtils.clamp(snapshot.boat.yaw - snapshot.aimYaw, -1.25, 1.25) : 0;
-    this.rod.rotation.x = -cast * 0.85 + (snapshot.phase === 'fight' ? -0.16 : 0);
+    this.rod.rotation.x = snapshot.phase === 'land' ? -0.8 : -cast * 0.85 + (snapshot.phase === 'fight' ? -0.16 : 0);
+    poseAngler(this.avatar, this.rod, this.stride, this.walkBlend, !motion);
     for (let i = 0; i < 19; i++) {
       const t = i / 18;
       const bend = tension * t * t;
@@ -1451,7 +1295,7 @@ export class LakeScene {
       this.linePositions[i * 3 + 2] = this.q.z;
     }
     this.lineGeometry.attributes.position.needsUpdate = true;
-    this.lineGeometry.setDrawRange(0, snapshot.mode === 'fish' ? 49 : 0);
+    this.lineGeometry.setDrawRange(0, snapshot.mode === 'fish' && snapshot.phase !== 'land' ? 49 : 0);
     const showFish = snapshot.phase === 'fight';
     this.fighter.visible = showFish;
     this.fighter.position.set(snapshot.fish.x, snapshot.fish.y, snapshot.fish.z);
@@ -1464,14 +1308,11 @@ export class LakeScene {
     this.trophy.position.set(snapshot.boat.x - Math.sin(yaw) * 2.4, 2.7, snapshot.boat.z - Math.cos(yaw) * 2.4);
     this.trophy.rotation.set(0, yaw + Math.PI / 2 + (motion ? Math.sin(time * 0.7) * 0.15 : 0), -0.08);
     this.trophy.scale.setScalar(1.5);
-    for (const model of [...this.fishes.values(), ...this.trophies.values()]) {
-      if (!model.visible) continue;
-      const tail = model.getObjectByName('tail');
-      if (tail) tail.rotation.y = motion ? Math.sin(time * (telling ? 8 : snapshot.behavior === 'run' ? 10 : 3.8)) * (telling ? 0.12 : 0.20) : 0;
-      for (const name of ['finLeft', 'finRight']) {
-        const fin = model.getObjectByName(name);
-        if (fin) fin.rotation.z = motion ? Math.sin(time * 2.4 + (name === 'finLeft' ? 0 : 2)) * 0.08 : 0;
-      }
+    for (const model of this.fishes.values()) {
+      if (this.fighter.visible && model.visible) animateFish(model, time, telling ? 0.65 : snapshot.behavior === 'run' ? 1.4 : 0.85, !motion);
+    }
+    for (const model of this.trophies.values()) {
+      if (this.trophy.visible && model.visible) animateFish(model, time, 0.35, !motion);
     }
     this.fishShadow.visible = showFish && snapshot.fish.y < 0.1;
     this.fishShadow.position.set(snapshot.fish.x, 0.088, snapshot.fish.z);
@@ -1591,6 +1432,23 @@ export class LakeScene {
       this.sun.position.set(this.anchor.x - 65, 95, this.anchor.z - 110);
       this.sun.target.position.copy(this.anchor);
     }
+    const portrait = this.camera.aspect <= 1;
+    if (this.trophy.visible && snapshot.catch && (portrait || this.canvas.clientWidth < 1100)) {
+      // Keep the fish clear of compact decision cards without moving the camera.
+      this.p.set(portrait ? -0.03 : -0.43, portrait ? 0.38 : 0, 0).unproject(this.camera).sub(this.camera.position).normalize();
+      this.trophy.position.copy(this.camera.position).addScaledVector(this.p, 14);
+      this.trophy.quaternion.copy(this.camera.quaternion);
+      this.trophy.rotateY(Math.PI / 2 + (motion ? Math.sin(time * 0.7) * 0.10 : 0));
+      const width = 28 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * this.camera.aspect;
+      const framing = this.fishFraming.get(snapshot.catch.species)!;
+      const scale = Math.min(1.5, width * (portrait ? 0.78 : 0.38) / framing.length);
+      this.trophy.scale.setScalar(scale);
+      this.q.set(0, 0, framing.center).applyQuaternion(this.trophy.quaternion);
+      this.trophy.position.addScaledVector(this.q, -scale);
+    }
+    this.trophyLight.visible = this.trophy.visible;
+    this.p.set(-1.5, 2.4, 4).applyQuaternion(this.camera.quaternion);
+    this.trophyLight.position.copy(this.trophy.position).add(this.p);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1652,8 +1510,10 @@ export class LakeScene {
     const geometries = new Set<THREE.BufferGeometry>();
     const materials = new Set<THREE.Material>();
     const textures = new Set<THREE.Texture>();
+    const skeletons = new Set<THREE.Skeleton>();
     this.scene.traverse((object) => {
       if (object instanceof THREE.InstancedMesh) object.dispose();
+      if (object instanceof THREE.SkinnedMesh) skeletons.add(object.skeleton);
       const drawable = object as THREE.Mesh;
       if (drawable.geometry) geometries.add(drawable.geometry);
       if (drawable.material) {
@@ -1667,6 +1527,7 @@ export class LakeScene {
     materials.forEach((material) => material.dispose());
     textures.add(this.grain);
     textures.forEach((texture) => texture.dispose());
+    skeletons.forEach((skeleton) => skeleton.dispose());
     this.sun.shadow.map?.dispose();
     this.renderer.dispose();
     this.scene.clear();
