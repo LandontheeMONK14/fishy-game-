@@ -143,7 +143,7 @@ export class GameUI {
     const phases = { aim: '01 · FIND YOUR WATER', charge: '02 · MAKE YOUR CAST', cast: '03 · LET IT SETTLE', wait: '03 · READ THE WATER', bite: '04 · SET THE HOOK', fight: behavior, land: '06 · THE DAY’S CATCH' };
     this.text(this.phase, fight ? `${king ? `GILDED KING · PHASE ${Math.max(1, snapshot.bossPhase)} / 3 · ` : ''}${behavior} · ${snapshot.distance.toFixed(1)} m` : phases[snapshot.phase]);
     const travelling = snapshot.phase === 'aim' && snapshot.mode !== 'fish';
-    const travelHint = snapshot.mode === 'dock' ? 'W / S walk along the dock · Boat tip at z 30 · E to board'
+    const travelHint = snapshot.mode === 'dock' ? 'W / S walk the dock · E board at the boat'
       : snapshot.mode === 'helm' ? 'W / S throttle · A / D steer · E leave helm to walk on deck'
         : 'W / S walk the deck · Bow: E helm · Space fish · Aft: E disembark near a dock';
     this.text(this.hint, travelling ? travelHint : HINTS[snapshot.phase]);
@@ -168,7 +168,7 @@ export class GameUI {
           : snapshot.phase === 'aim' && !snapshot.legalTarget ? 'Shore ahead · turn toward clear water before casting'
             : snapshot.phase === 'cast' || snapshot.phase === 'wait' ? `${snapshot.precision ? 'Precision cast · ' : ''}${snapshot.lureHint}`
               : snapshot.phase === 'land' ? 'Your catch, your choice. Every fish is progress.' : snapshot.lureHint;
-    this.text(this.root.querySelector('.next-action')!, travelling ? snapshot.mode === 'dock' ? 'Starter tackle is already yours, free. Walk toward the boat; the rack is behind you at z 35.' : snapshot.mode === 'helm' ? 'Leave the helm before casting. The map shows bearings, not shortcuts.' : 'Walk forward to the helm or fish from the deck. Walk aft to leave at a suitable dock.' : next);
+    this.text(this.root.querySelector('.next-action')!, travelling ? snapshot.mode === 'dock' ? 'Your starter tackle is ready. Head to the boat or visit the rack behind you.' : snapshot.mode === 'helm' ? 'Leave the helm to cast. Open the map to find your next fishing ground.' : 'Fish here, walk forward to the helm, or step aft to leave at the dock.' : next);
     this.root.dataset.phase = snapshot.phase;
     this.root.dataset.mode = snapshot.mode;
     this.root.classList.toggle('surge-warning', fight && snapshot.behavior === 'tell');
@@ -363,7 +363,7 @@ export class GameUI {
       <p class="welcome-tagline">Cast into the quiet.</p>
       <p class="loading-status" role="status">Your quiet corner of the world.</p>
       <button type="button" class="primary play-button" data-action="start" data-testid="start">Go fishing <span aria-hidden="true">↗</span></button>
-      <div class="welcome-controls"><span>Free starter tackle is already equipped.</span><span><kbd>W / S</kbd> walk from (−3, 32) toward the boat tip at z 30, then <kbd>E</kbd> board.</span><span>On deck, walk forward to helm · <kbd>E</kbd> take / leave helm.</span><span><kbd>Space</kbd> fish from deck, then cast, hook & reel.</span><span><kbd>R</kbd> give line · <kbd>Esc</kbd> pause · Drag to look.</span></div>
+      <div class="welcome-controls"><span>Your free rod and spinner are already equipped.</span><span><kbd>W / S</kbd> walk toward the boat · <kbd>E</kbd> board.</span><span>Walk to the bow · <kbd>E</kbd> take / leave the helm.</span><span><kbd>Space</kbd> fish from deck, then cast, hook & reel.</span><span><kbd>R</kbd> give line · <kbd>Esc</kbd> pause · Drag to look.</span></div>
       <p class="welcome-footnote">Match the lure. Read the run. Find your legend.</p>`;
     this.focusModal();
   }

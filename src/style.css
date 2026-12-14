@@ -37,8 +37,8 @@ button[aria-pressed="true"] { border-color: var(--gold); background: #e7c98b14; 
 .lake-toolbar button { min-width: 42px; }
 .coin-count { display: inline-flex; align-items: center; color: var(--gold); min-height: 42px; padding: 0 14px; border: 1px solid #e7c98b40; border-radius: 8px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lake-toolbar .journal-shortcut { color: #d6e5dd; }
-.fishing-hud { position: absolute; left: 50%; bottom: max(30px, calc(env(safe-area-inset-bottom) + 20px)); width: min(480px, calc(100% - 32px)); transform: translateX(-50%); text-align: center; text-shadow: 0 2px 9px #0b252a; padding: 17px 22px 15px; border: 1px solid var(--line); border-top-color: #e5d2a34f; border-radius: 16px; background: linear-gradient(145deg, #103338ee, #0a242beb); box-shadow: 0 12px 45px #071e2740; backdrop-filter: blur(14px); }
-.fishing-context { display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 13px; color: #d3e4d8; font-size: 10px; letter-spacing: .025em; }
+.fishing-hud { position: absolute; left: max(32px, env(safe-area-inset-left)); bottom: max(30px, calc(env(safe-area-inset-bottom) + 20px)); width: min(370px, calc(100% - 32px)); text-align: left; text-shadow: 0 2px 9px #0b252a; padding: 17px 20px 15px; border: 1px solid var(--line); border-top-color: #e5d2a34f; border-radius: 16px; background: linear-gradient(145deg, #103338ee, #0a242beb); box-shadow: 0 12px 45px #071e2740; backdrop-filter: blur(14px); }
+.fishing-context { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 13px; color: #d3e4d8; font-size: 10px; letter-spacing: .025em; }
 .habitat-chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .habitat-chip::before { content: "◉"; color: #a6d7bc; margin-right: 7px; }
 .fishing-context .lure-chip { min-height: 30px; padding: 5px 9px; color: var(--gold); font-size: 10px; white-space: nowrap; border-color: #e7c98b40; border-radius: 20px; }
@@ -64,7 +64,7 @@ progress::-moz-progress-bar { background: #b9d4bd; }
 .danger #line-tension { accent-color: #efaa75; }
 .danger #line-tension::-webkit-progress-value { background: #efaa75; }
 .danger #line-tension::-moz-progress-bar { background: #efaa75; }
-.lake-corner-note { position: absolute; bottom: max(30px, env(safe-area-inset-bottom)); left: 32px; display: grid; gap: 8px; font-size: 8px; letter-spacing: .16em; color: #c8dace; text-shadow: 0 2px 6px #10292f; }
+.lake-corner-note { position: absolute; bottom: max(30px, env(safe-area-inset-bottom)); right: max(32px, env(safe-area-inset-right)); text-align: right; display: grid; gap: 8px; font-size: 8px; letter-spacing: .16em; color: #c8dace; text-shadow: 0 2px 6px #10292f; }
 .mastery-caption { color: var(--gold); font-size: 10px; }
 .lake-notice { position: absolute; top: max(90px, calc(env(safe-area-inset-top) + 75px)); left: 50%; transform: translateX(-50%); width: max-content; max-width: min(500px, calc(100% - 32px)); padding: 10px 16px; background: #0b2a32e8; border: 1px solid var(--line); border-radius: 8px; font-size: 11px; line-height: 1.6; text-align: center; color: #d9e3d7; }
 .menu-notice { padding: 10px 13px; border: 1px solid #e7c98b40; background: #e7c98b0c; color: #e8dcc0; border-radius: 7px; font-size: 11px; line-height: 1.6; }
@@ -178,10 +178,13 @@ input[type="range"] { accent-color: var(--gold); width: 140px; min-height: 32px;
 .map-north { font-size: 16px; }
 .map-legend { color: var(--muted); font-size: 11px; line-height: 1.7; margin: 12px 0 4px; }
 .rack-access, .market-access { color: var(--gold); }
+.game-ui[data-phase="land"] .fishing-hud, .game-ui[data-phase="land"] .touch-controls { visibility: hidden; }
+.game-ui:not([data-phase="aim"]) .interaction-actions { display: none; }
 
-@media (pointer: coarse), (max-width: 680px) {
+@media (pointer: coarse), (max-width: 1000px) {
   .touch-controls { display: flex; }
-  .fishing-hud { bottom: max(135px, calc(env(safe-area-inset-bottom) + 118px)); }
+  .fishing-hud { top: max(150px, calc(env(safe-area-inset-top) + 138px)); bottom: auto; left: max(16px, env(safe-area-inset-left)); width: min(370px, calc(100% - 32px)); padding: 13px 16px; }
+  .game-ui[data-phase="aim"]:not([data-mode="fish"]) .next-action { display: none; }
   .lake-corner-note { display: none; }
   .lake-header { left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); top: max(16px, env(safe-area-inset-top)); gap: 10px; }
   .lake-identity { padding: 8px 10px; }
@@ -204,7 +207,7 @@ input[type="range"] { accent-color: var(--gold); width: 140px; min-height: 32px;
   .quest-progress { max-width: 100%; }
   .journal-row .row-copy { min-width: 55%; }
   .journal-row .record-info { max-width: 100%; }
-  .fishing-hud { width: calc(100% - 24px); padding: 12px 14px; }
+  .fishing-hud { left: max(12px, env(safe-area-inset-left)); width: calc(100% - 24px); padding: 12px 14px; }
   .fishing-message { font-size: 19px; }
   .fishing-context { margin-bottom: 8px; }
   .phase-label { font-size: 9px; letter-spacing: .12em; }
@@ -225,7 +228,7 @@ input[type="range"] { accent-color: var(--gold); width: 140px; min-height: 32px;
   .touch-controls { left: 12px; right: 12px; }
   .lake-toolbar [data-action="tab"][data-value="Map"] { min-width: 40px; }
   .lake-identity { max-width: 90px; }
-  .fishing-hud { bottom: max(138px, calc(env(safe-area-inset-bottom) + 124px)); }
+  .fishing-hud { top: max(150px, calc(env(safe-area-inset-top) + 138px)); bottom: auto; }
   .interaction-actions { margin-top: 10px; gap: 6px; }
   .interaction-actions button { font-size: 11px; padding: 9px 8px; }
   .lake-notice { top: max(86px, calc(env(safe-area-inset-top) + 76px)); }
@@ -240,7 +243,7 @@ input[type="range"] { accent-color: var(--gold); width: 140px; min-height: 32px;
   .touch-actions .cast-control { width: 68px; height: 68px; }
   .slack-control { font-size: 10px; padding: 6px !important; }
 }
-@media (max-width: 680px) and (orientation: portrait) {
+@media (orientation: portrait) {
   .catch-overlay { align-items: end; justify-items: center; background: linear-gradient(transparent 40%, #071b2640); }
   .catch-overlay .catch-dialog { width: min(440px, 100%); max-height: 54dvh; }
   .catch-dialog .dialog-body { padding: 19px 20px; }
@@ -261,15 +264,20 @@ input[type="range"] { accent-color: var(--gold); width: 140px; min-height: 32px;
   .loading-status { margin-bottom: 12px; }
   .welcome-controls { grid-template-columns: 1fr 1fr; gap: 7px 10px; margin-top: 13px; padding-top: 12px; }
   .dialog-body { padding: 20px 25px; }
-  .fishing-hud { bottom: 24px; max-width: 330px; }
-  .fishing-hud { padding: 10px 13px; width: calc(100% - 390px); min-width: 260px; }
+  .fishing-hud { top: 85px; bottom: auto; left: max(18px, env(safe-area-inset-left)); max-width: 300px; padding: 8px 12px; width: 35vw; min-width: 240px; max-height: calc(100dvh - 195px); overflow-y: auto; pointer-events: auto; }
+  .lake-notice { top: 85px; left: auto; right: 18px; transform: none; max-width: min(280px, 35vw); }
+  .game-ui:not([data-phase="aim"]) .fishing-context, .game-ui:not([data-phase="aim"]) .context-hint,
+  .game-ui[data-phase="aim"]:not([data-mode="fish"]) .fishing-context { display: none; }
+  .game-ui:not([data-phase="aim"]) .fishing-message { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .fishing-context { margin-bottom: 5px; }
   .fishing-context .lure-chip { min-height: 26px; padding: 3px 8px; }
-  .next-action { font-size: 10px; margin-top: 5px; }
+  .next-action { font-size: 10px; line-height: 1.4; margin-top: 5px; }
   .fishing-message { font-size: 16px; }
   .fishing-meters { max-width: 240px; padding: 8px 12px; margin-top: 8px; }
+  .game-ui[data-phase="fight"] .fishing-meters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: none; padding: 8px; }
+  .game-ui[data-phase="fight"] .tension-word { display: none; }
   .context-hint { font-size: 9px; }
-  .phase-label { margin-bottom: 5px; }
+  .phase-label { font-size: 9px; line-height: 1.4; letter-spacing: .1em; margin-bottom: 5px; }
   .touch-actions { flex-direction: column-reverse; align-items: end; }
   .touch-controls { bottom: max(12px, env(safe-area-inset-bottom)); }
   .catch-overlay .catch-dialog { width: min(340px, 46vw); }
